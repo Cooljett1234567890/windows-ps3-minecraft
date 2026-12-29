@@ -7,29 +7,45 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 120
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Install v110 build tools
-      shell: powershell
-      run: |
-        $url = "https://aka.ms/vs/16/release/vs_buildtools.exe"
-        Invoke-WebRequest -Uri $url -OutFile vs_buildtools.exe
-        Start-Process -FilePath .\vs_buildtools.exe -ArgumentList `
-          "--quiet", "--norestart", "--nocache", `
-          "--add", "Microsoft.VisualStudio.Component.VC.v141.x86.x64" `
-          -Wait
-
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v2
 
+    - name: Show toolchain
+      shell: pwsh
+      run: |
+        msbuild -version
+        Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+
     - name: Build solution
-      run: msbuild MinecraftConsoles.sln /p:Configuration=Debug /p:Platform=Windows64 /p:PlatformToolset=v110
+      shell: pwsh
+      run: |
+        msbuild MinecraftConsoles.sln /m /p:Configuration=Debug /p:Platform=Windows64 /p:PlatformToolset=v143 /v:minimal
+
+    - name: Collect build output
+      if: success()
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path dist | Out-Null
+        $exe = Get-ChildItem -Recurse -Filter Minecraft.Client.exe | Select-Object -First 1
+        if (-not $exe) { throw "Minecraft.Client.exe not found" }
+        Write-Host "Found $($exe.FullName)"
+        Copy-Item $exe.FullName dist\
+        $pdb = Join-Path $exe.DirectoryName "Minecraft.Client.pdb"
+        if (Test-Path $pdb) { Copy-Item $pdb dist\ }
+        Copy-Item Minecraft.Client\Windows64\Iggy\lib\redist64\iggy_w64.dll dist\ -ErrorAction SilentlyContinue
+        Copy-Item Minecraft.Client\Windows64\Miles\lib\redist64\* dist\ -ErrorAction SilentlyContinue
+        Copy-Item Minecraft.Client\Windows64\GameConfig dist\ -Recurse -ErrorAction SilentlyContinue
+        Get-ChildItem dist | Select-Object Name, Length
 
     - name: Upload artifact
+      if: success()
       uses: actions/upload-artifact@v4
       with:
         name: MinecraftWindows
-        path: Windows64/
+        path: dist/
